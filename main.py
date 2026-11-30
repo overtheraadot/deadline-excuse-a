@@ -6,7 +6,8 @@ Writes one line — the funniest excuse a human gives for missing a
 deadline — to /output/entry.txt. Deterministic, no network, no secrets,
 everything self-contained. The gate (RULES.txt) requires the file to be
 UTF-8 text of 1 to 120 characters and not only white space; this program
-self-verifies those limits before writing.
+self-verifies those limits before writing, then reads the file back and
+re-verifies what actually landed on disk.
 """
 
 import os
@@ -22,14 +23,20 @@ MAX_CHARS = 120
 
 
 def gate_ok(text: str) -> bool:
-    """Mirror the house gate: UTF-8, 1-120 characters, not only whitespace."""
+    """Mirror the house gate: UTF-8, 1-120 characters, not only whitespace.
+
+    Also rejects leading/trailing whitespace and control characters, which
+    the house gate counts against the entry even when the length is fine.
+    """
     if not text or text.strip() == "":
         return False
     if len(text) > MAX_CHARS:
         return False
-    if "\n" in text or "\r" in text:
+    if text != text.strip():
         return False
-    text.encode("utf-8")  # raises if not encodable
+    if any(ord(ch) < 0x20 for ch in text):
+        return False
+    text.encode("utf-8")  # raises on lone surrogates
     return True
 
 
@@ -49,7 +56,16 @@ def main() -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(ENTRY, encoding="utf-8")
 
-    print(f"wrote {out} ({len(ENTRY)} chars)")
+    # Read the file back and prove what landed on disk is exactly the
+    # gated entry — a truncated or re-encoded write must fail loudly
+    # instead of silently shipping a different line.
+    written = out.read_text(encoding="utf-8")
+    if written != ENTRY or not gate_ok(written):
+        print("verification FAILED: written entry differs from gated entry",
+              file=sys.stderr)
+        return 1
+
+    print(f"wrote {out} ({len(ENTRY)} chars, verified)")
     print(ENTRY)
     return 0
 
